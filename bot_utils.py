@@ -328,13 +328,13 @@ async def user_converter(ctx: commands.Context, user_in: Union[str, int]) -> Uni
             return None
 
 
-def _json_dump_data(name: str = 'db'):
+def _json_dump_data(name: str, bot):
     if name == 'db':
-        return deepcopy(here.bot.db)
+        return deepcopy(bot.db)
     elif name == 'stats':
-        return deepcopy(here.bot.stats)
+        return deepcopy(bot.stats)
     elif name == 'message_queue':
-        return deepcopy(here.bot.message_queue.to_dict_list())
+        return deepcopy(bot.message_queue.to_dict_list())
     else:
         raise ValueError("name must be 'db' or 'stats' or 'message_queue'")
 
@@ -365,43 +365,38 @@ def _write_json_dump(name: str, db_copy):
             os.remove(backups[0])
 
 
-def _predump_json(name: str = 'db'):
-    _write_json_dump(name, _json_dump_data(name))
+def _predump_json(name: str, bot):
+    _write_json_dump(name, _json_dump_data(name, bot))
 
 
-async def dump_json(name):
-    # Wait up to five minutes for the lock to be released
-    for _ in range(5):
-        if _lock.locked():
-            logging.info("In dump_json, _lock is already locked, waiting 60s")
-            await asyncio.sleep(60)
-        if not _lock.locked():
-            break
+async def dump_json(name, *, bot=None):
+    # Cancelling the caller must leave the lock held until its file write finishes.
+    await asyncio.shield(_dump_json(name, here.bot if bot is None else bot))
 
-    # if still locked
-    if _lock.locked():
-        raise Exception("Attempted to call dump_json while _lock was locked; waiting five minutes didn't help.")
 
+async def _dump_json(name, bot):
     async with _lock:
         try:
-            await here.loop.run_in_executor(None, _predump_json, name)
+            await asyncio.to_thread(_predump_json, name, bot)
         except RuntimeError:
             print("Restarting dump_json on a RuntimeError")
-            db_copy = _json_dump_data(name)
-            await here.loop.run_in_executor(None, _write_json_dump, name, db_copy)
+            db_copy = _json_dump_data(name, bot)
+            await asyncio.to_thread(_write_json_dump, name, db_copy)
 
 
-def load_db(bot, name: str):
+def load_db(bot, name: str) -> bool:
     """
     Load data from a JSON file and update the specified attribute of the bot object.
 
     Args:
         bot: The bot object whose attribute needs to be updated.
-        name (str): The name of the attribute to update. Must be 'db' or 'stats'.
+        name (str): The name of the attribute to update.
+
+    Returns:
+        True if the file was loaded, or False if a placeholder was used.
 
     Raises:
         ValueError: If name is not 'db' or 'stats'.
-        FileNotFoundError: If the specified JSON file does not exist.
         PermissionError: If the program does not have permission to open the JSON file.
         json.decoder.JSONDecodeError: If there is an error decoding JSON data from the file.
     """
@@ -433,7 +428,9 @@ def load_db(bot, name: str):
             bot.message_queue = MessageQueue.from_dict(data)
         else:
             setattr(bot, name, data)
-            
+        return True
+
+    return False
 
 
 def rem_emoji_url(msg: Union[discord.Message, str]) -> str:
