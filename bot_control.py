@@ -1,6 +1,7 @@
 """Local extension controls for a running Discord bot."""
 import argparse
 import asyncio
+import inspect
 import json
 import logging
 import os
@@ -85,7 +86,9 @@ class BotControl:
             for name in targets:
                 try:
                     if name in self.reload_helpers:
-                        self.reload_helpers[name]()
+                        result = self.reload_helpers[name]()
+                        if inspect.isawaitable(result):
+                            await result
                     else:
                         await change(self.extensions[name])
                 except Exception as exc:
